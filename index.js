@@ -64,7 +64,8 @@ bot.on('message:text', async (ctx) => {
         'Bạn có thể nhắn tự nhiên cho tôi:\n' +
         '• _"Tuần này tôi làm ca tối thứ 3, 5, 7 từ 17h đến 22h"_\n' +
         '• _"Chia giúp tôi việc viết báo cáo thực tập thành 4 buổi, mỗi buổi 1 tiếng"_\n' +
-        '• _"Dời lịch hôm nay sang ngày mai"_\n\n' +
+        '• _"Dời lịch hôm nay sang ngày mai"_\n' +
+        '• _"Xóa ca làm KFC ngày mai"_\n\n' +
         'Các lệnh xem nhanh:\n' +
         '/today — Lịch trình hôm nay\n' +
         '/tomorrow — Lịch trình ngày mai\n' +
@@ -214,6 +215,20 @@ bot.on('message:text', async (ctx) => {
       }
     }
 
+    if (Array.isArray(aiResult.busySlotsToUpdate) && aiResult.busySlotsToUpdate.length > 0) {
+      for (const upd of aiResult.busySlotsToUpdate) {
+        if (!mongoose.Types.ObjectId.isValid(upd.busySlotId)) continue;
+        const updateData = {
+          startTime: new Date(upd.newStartTimeISO),
+          endTime: new Date(upd.newEndTimeISO),
+          isReminded60m: false,
+          isReminded30m: false,
+        };
+        if (upd.newTitle) updateData.title = upd.newTitle;
+        await BusySlot.findByIdAndUpdate(upd.busySlotId, updateData);
+      }
+    }
+
     if (Array.isArray(aiResult.tasksToCreate) && aiResult.tasksToCreate.length > 0) {
       for (const t of aiResult.tasksToCreate) {
         await Task.create({
@@ -229,6 +244,7 @@ bot.on('message:text', async (ctx) => {
 
     if (Array.isArray(aiResult.tasksToUpdate) && aiResult.tasksToUpdate.length > 0) {
       for (const upd of aiResult.tasksToUpdate) {
+        if (!mongoose.Types.ObjectId.isValid(upd.taskId)) continue;
         const updateData = {
           scheduledStart: new Date(upd.newScheduledStartISO),
           isReminded60m: false,
@@ -239,15 +255,35 @@ bot.on('message:text', async (ctx) => {
       }
     }
 
+    let totalDeleted = 0;
+
     if (Array.isArray(aiResult.taskIdsToDelete) && aiResult.taskIdsToDelete.length > 0) {
-      await Task.deleteMany({ _id: { $in: aiResult.taskIdsToDelete } });
+      const validTaskIds = aiResult.taskIdsToDelete.filter((id) =>
+        mongoose.Types.ObjectId.isValid(id)
+      );
+      if (validTaskIds.length > 0) {
+        const res = await Task.deleteMany({ _id: { $in: validTaskIds } });
+        totalDeleted += res.deletedCount || 0;
+      }
     }
 
-    await ctx.api.editMessageText(
-      ctx.chat.id,
-      waitingMsg.message_id,
-      aiResult.replyMessage || '✅ Đã cập nhật lịch trình!'
-    );
+    if (Array.isArray(aiResult.busySlotIdsToDelete) && aiResult.busySlotIdsToDelete.length > 0) {
+      const validBusyIds = aiResult.busySlotIdsToDelete.filter((id) =>
+        mongoose.Types.ObjectId.isValid(id)
+      );
+      if (validBusyIds.length > 0) {
+        const res = await BusySlot.deleteMany({ _id: { $in: validBusyIds } });
+        totalDeleted += res.deletedCount || 0;
+      }
+    }
+
+    let finalReply = aiResult.replyMessage || '✅ Đã cập nhật lịch trình!';
+    if (aiResult.action === 'delete' && totalDeleted === 0) {
+      finalReply =
+        '⚠️ Tôi không tìm thấy công việc hay ca làm nào khớp trong dữ liệu để xóa. Bạn kiểm tra lại bằng /today hoặc /tomorrow giúp tôi nhé!';
+    }
+
+    await ctx.api.editMessageText(ctx.chat.id, waitingMsg.message_id, finalReply);
   } catch (error) {
     console.error('Lỗi xử lý AI:', error);
     await ctx.api.editMessageText(

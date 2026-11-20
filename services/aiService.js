@@ -7,7 +7,7 @@ const responseSchema = {
   properties: {
     action: {
       type: 'STRING',
-      description: 'Hành động chính: "create" (tạo task mới), "update" (cập nhật/dời task), "busy_and_reschedule" (lưu lịch ca làm/bận mới và tự động dời các task bị trùng), "delete" (xóa task), hoặc "chat" (trò chuyện thông thường).',
+      description: 'Hành động chính: "create" (tạo task mới), "update" (cập nhật/dời task hoặc ca làm), "busy_and_reschedule" (lưu lịch ca làm/bận mới và tự động dời các task bị trùng), "delete" (xóa task hoặc ca làm/lịch bận), hoặc "chat" (trò chuyện thông thường).',
     },
     replyMessage: {
       type: 'STRING',
@@ -25,6 +25,25 @@ const responseSchema = {
         },
         required: ['title', 'startTimeISO', 'endTimeISO'],
       },
+    },
+    busySlotsToUpdate: {
+      type: 'ARRAY',
+      description: 'Danh sách các ca làm việc hoặc lịch bận cũ cần đổi giờ hoặc tên.',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          busySlotId: { type: 'STRING', description: 'ID của lịch bận lấy từ danh sách BusySlots hiện có' },
+          newStartTimeISO: { type: 'STRING', description: 'Thời gian bắt đầu mới chuẩn ISO 8601 (+07:00)' },
+          newEndTimeISO: { type: 'STRING', description: 'Thời gian kết thúc mới chuẩn ISO 8601 (+07:00)' },
+          newTitle: { type: 'STRING', description: 'Tên mới nếu có thay đổi' },
+        },
+        required: ['busySlotId', 'newStartTimeISO', 'newEndTimeISO'],
+      },
+    },
+    busySlotIdsToDelete: {
+      type: 'ARRAY',
+      description: 'Danh sách ID các ca làm việc hoặc lịch bận cần xóa (lấy từ trường id của BusySlots).',
+      items: { type: 'STRING' },
     },
     tasksToCreate: {
       type: 'ARRAY',
@@ -48,7 +67,7 @@ const responseSchema = {
       items: {
         type: 'OBJECT',
         properties: {
-          taskId: { type: 'STRING', description: 'ID của task lấy từ danh sách hiện có' },
+          taskId: { type: 'STRING', description: 'ID của task lấy từ danh sách ExistingTasks hiện có' },
           newScheduledStartISO: { type: 'STRING', description: 'Thời gian bắt đầu mới chuẩn ISO 8601 (+07:00)' },
           newTitle: { type: 'STRING', description: 'Tên mới nếu có thay đổi' },
         },
@@ -57,7 +76,7 @@ const responseSchema = {
     },
     taskIdsToDelete: {
       type: 'ARRAY',
-      description: 'Danh sách ID các task cần xóa.',
+      description: 'Danh sách ID các công việc thường cần xóa (lấy từ trường id của ExistingTasks).',
       items: { type: 'STRING' },
     },
   },
@@ -76,6 +95,7 @@ export async function processUserMessage(userMessage, existingTasks, busySlots) 
   }));
 
   const formattedBusy = busySlots.map((b) => ({
+    id: b._id.toString(),
     title: b.title,
     start: new Date(b.startTime).toLocaleString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).replace(' ', 'T') + '+07:00',
     end: new Date(b.endTime).toLocaleString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).replace(' ', 'T') + '+07:00',
@@ -92,9 +112,14 @@ QUY TẮC XỬ LÝ BẮT BUỘC:
 1. KHI HOÀNG BÁO LỊCH CA LÀM KFC HOẶC LỊCH BẬN MỚI:
    - Chuyển đổi các khung giờ đó thành danh sách trong "busySlotsToCreate".
    - Đồng thời kiểm tra toàn bộ "ExistingTasks": nếu có task nào bị trùng giờ hoặc sát giờ (trong vòng 30 phút trước/sau ca làm để Hoàng di chuyển/nghỉ ngơi), BẮT BUỘC đưa các task đó vào "tasksToUpdate" và xếp sang khung giờ trống hợp lý khác.
-2. KHI HOÀNG GIAO MỤC TIÊU MỚI (viết báo cáo thực tập, làm lab CCNA, đi lấy mộc):
+2. KHI HOÀNG YÊU CẦU XÓA HOẶC ĐỔI GIỜ LỊCH:
+   - Kiểm tra CẢ HAI danh sách "ExistingTasks" VÀ "BusySlots" dựa theo tên và ngày/giờ Hoàng nhắc tới.
+   - Nếu mục cần xóa là công việc trong "ExistingTasks" -> đưa "id" chính xác vào "taskIdsToDelete".
+   - Nếu mục cần xóa là ca làm/lịch bận trong "BusySlots" (VD: xóa ca làm KFC) -> đưa "id" chính xác vào "busySlotIdsToDelete".
+   - Tuyệt đối chỉ lấy đúng chuỗi "id" có sẵn trong dữ liệu được cung cấp, không tự bịa ID. Nếu không tìm thấy mục nào khớp trong cả 2 danh sách, hãy báo rõ cho Hoàng biết là không tìm thấy lịch đó.
+3. KHI HOÀNG GIAO MỤC TIÊU MỚI (viết báo cáo thực tập, làm lab CCNA, đi lấy mộc):
    - Chia nhỏ mục tiêu lớn thành các phiên 45–60 phút, phân bổ đều trước deadline kèm 1 câu "guidance" hướng dẫn thực tế.
-3. RÀNG BUỘC THỜI GIAN:
+4. RÀNG BUỘC THỜI GIAN:
    - Giờ ngủ mặc định của Hoàng là từ 01:30 đến 08:30 sáng (do thường xuyên làm ca tối ở KFC về muộn). Khi tự động chia nhỏ mục tiêu, tuyệt đối KHÔNG tự ý xếp lịch vào khung giờ từ 01:30 đến 08:30 sáng.
    - NGOẠI LỆ: Nếu Hoàng chủ động chỉ định rõ một khung giờ cụ thể (kể cả trong khung 01:30 – 08:30 sáng) để làm việc hoặc chạy deadline, vẫn tôn trọng và tạo lịch bình thường.
    - Tuyệt đối KHÔNG xếp trùng với "BusySlots" và KHÔNG trùng với "ExistingTasks".
